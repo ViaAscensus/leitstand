@@ -110,6 +110,10 @@ input.textin{
 }
 .sentline.current{opacity:1;font-size:var(--fs);font-weight:600}
 .sentmain{max-width:100%}
+.word{transition:color .15s ease, opacity .15s ease}
+.word.done{color:var(--fg);opacity:1}
+.word.current{color:var(--accent);opacity:1}
+.word.upcoming{color:var(--fg);opacity:.38}
 .sentnotes{display:flex;flex-direction:column;gap:2px;margin-top:.2em}
 .sentnote{
   font-size:.32em;font-weight:400;letter-spacing:.02em;color:var(--accent);
@@ -236,6 +240,7 @@ input.textin{
   let shortsList = [];
   let current = null;   // currently opened, parsed short
   let sentenceIdx = 0;
+  let wordIdx = 0;       // Wort-Index (karaoke-artige Einfaerbung) im aktuellen Satz
   let playing = false;
   let playTimer = null;
   let settings = {wpm:140, fontSize:2.4, mirror:false, countdown:true};
@@ -645,6 +650,7 @@ input.textin{
   function openShort(si){
     current = shortsList[si];
     sentenceIdx = 0;
+    wordIdx = 0;
     playing = false;
     if(playTimer){ clearTimeout(playTimer); playTimer=null; }
     loginview.hidden = true;
@@ -706,6 +712,29 @@ input.textin{
     }
   }
 
+  // Wort-fuer-Wort-Einfaerbung (nur im aktuellen Satz): "done" = schon
+  // gelesen (voll hell), "current" = aktuelles Wort (Akzentfarbe),
+  // "upcoming" = noch nicht dran (gedimmt).
+  function currentWords(){
+    return (current.sentences[sentenceIdx]||'').split(/\s+/).filter(Boolean);
+  }
+  function wordClass(wi){
+    return wi<wordIdx ? 'done' : (wi===wordIdx ? 'current' : 'upcoming');
+  }
+  function sentenceMainHtml(s, i){
+    if(i!==sentenceIdx) return esc(s);
+    return s.split(/\s+/).filter(Boolean).map((w,wi)=>
+      '<span class="word '+wordClass(wi)+'" data-w="'+wi+'">'+esc(w)+'</span>'
+    ).join(' ');
+  }
+  function applyWordHighlight(){
+    const main = scroller.querySelector('.sentline.current .sentmain');
+    if(!main) return;
+    main.querySelectorAll('.word').forEach(el=>{
+      el.className = 'word '+wordClass(+el.getAttribute('data-w'));
+    });
+  }
+
   function renderSentences(){
     const html = current.sentences.map((s,i)=>{
       const notes = current.notesBySatz[i+1] || [];
@@ -713,7 +742,7 @@ input.textin{
         ? '<div class="sentnotes">'+notes.map(n=>'<div class="sentnote">'+esc(n)+'</div>').join('')+'</div>'
         : '';
       return '<div class="sentline'+(i===sentenceIdx?' current':'')+'" data-idx="'+i+'">'+
-        '<div class="sentmain">'+esc(s)+'</div>'+notesHtml+
+        '<div class="sentmain">'+sentenceMainHtml(s,i)+'</div>'+notesHtml+
       '</div>';
     }).join('');
     scroller.innerHTML = html;
@@ -723,22 +752,20 @@ input.textin{
     scrollToCurrent();
   }
 
-  function updateSentenceClasses(){
-    scroller.querySelectorAll('.sentline').forEach(el=>{
-      el.classList.toggle('current', +el.getAttribute('data-idx')===sentenceIdx);
-    });
-    scrollToCurrent();
-  }
   function scrollToCurrent(){
     const el = scroller.querySelector('.sentline[data-idx="'+sentenceIdx+'"]');
     if(el) el.scrollIntoView({block:'center', behavior:'smooth'});
   }
 
+  // Springt zu Satz i und beginnt dort immer beim ersten Wort. Laeuft die
+  // Wiedergabe gerade, geht sie ab dort nahtlos weiter (z.B. bei Klick auf
+  // einen Satz); Pfeiltasten/-Buttons stoppen vorher selbst (siehe unten).
   function gotoSentence(i){
     if(i<0 || i>=current.sentences.length) return;
     sentenceIdx = i;
-    updateSentenceClasses();
-    if(playing) scheduleNext();
+    wordIdx = 0;
+    renderSentences();
+    if(playing) scheduleWordTimer();
   }
 
   function renderDetailsPanel(){
@@ -758,32 +785,39 @@ input.textin{
     detailsPanel.innerHTML = rows.map(r=>'<h3>'+esc(r[0])+'</h3><p>'+esc(r[1])+'</p>').join('');
   }
 
-  // ---------- Wiedergabe ----------
-  function wordsIn(s){ return s.split(/\s+/).filter(Boolean).length; }
+  // ---------- Wiedergabe: Wort-fuer-Wort, Zeit je Wort = 60s / Tempo ----------
   function stopPlayback(){
     playing = false;
     if(playTimer){ clearTimeout(playTimer); playTimer=null; }
     playBtn.innerHTML = '&#9654; Start';
   }
-  function scheduleNext(){
+  // Wird fuer jedes Wort neu aufgerufen (nicht einmal je Satz) - so wirkt
+  // eine Tempoaenderung sofort ab dem naechsten Wort, ohne Sonderfall.
+  function scheduleWordTimer(){
     if(playTimer){ clearTimeout(playTimer); playTimer=null; }
-    const sentence = current.sentences[sentenceIdx];
-    const w = sentence ? wordsIn(sentence) : 8;
-    const ms = Math.max(600, (w/settings.wpm)*60000);
-    playTimer = setTimeout(()=>{
-      if(sentenceIdx < current.sentences.length-1){
-        sentenceIdx++;
-        updateSentenceClasses();
-        scheduleNext();
-      } else {
-        stopPlayback();
-      }
-    }, ms);
+    const ms = 60000/settings.wpm;
+    playTimer = setTimeout(advanceWord, ms);
+  }
+  function advanceWord(){
+    const words = currentWords();
+    if(wordIdx < words.length-1){
+      wordIdx++;
+      applyWordHighlight();
+      scheduleWordTimer();
+    } else if(sentenceIdx < current.sentences.length-1){
+      // Letztes Wort des Satzes abgelaufen -> naechster Satz, erstes Wort.
+      sentenceIdx++;
+      wordIdx = 0;
+      renderSentences();
+      scheduleWordTimer();
+    } else {
+      stopPlayback();
+    }
   }
   function actuallyStart(){
     playing = true;
     playBtn.innerHTML = '&#10074;&#10074; Pause';
-    scheduleNext();
+    scheduleWordTimer();
   }
   function showCountdownThen(cb){
     let n = 3;
@@ -796,8 +830,12 @@ input.textin{
     }, 1000);
   }
   function togglePlay(){
-    if(playing){ stopPlayback(); return; }
-    if(sentenceIdx >= current.sentences.length-1) sentenceIdx = 0;
+    if(playing){ stopPlayback(); return; } // Leertaste: pausiert an derselben Stelle
+    // Nur am wirklichen Ende (letzter Satz, letztes Wort) von vorn beginnen;
+    // sonst (Leertaste nach Pause mitten im Satz) an der Stelle fortsetzen.
+    if(sentenceIdx >= current.sentences.length-1 && wordIdx >= currentWords().length-1){
+      sentenceIdx = 0; wordIdx = 0; renderSentences();
+    }
     if(settings.countdown) showCountdownThen(actuallyStart);
     else actuallyStart();
   }
@@ -813,10 +851,12 @@ input.textin{
   document.getElementById('wpmMinus').onclick = ()=>{
     settings.wpm = Math.max(60, settings.wpm-10); wpmVal.textContent=settings.wpm; saveSettings();
     if(current){ renderPromptHeader(); }
+    if(playing) scheduleWordTimer(); // wirkt sofort ab dem aktuellen Wort
   };
   document.getElementById('wpmPlus').onclick = ()=>{
     settings.wpm = Math.min(260, settings.wpm+10); wpmVal.textContent=settings.wpm; saveSettings();
     if(current){ renderPromptHeader(); }
+    if(playing) scheduleWordTimer();
   };
   document.getElementById('fsMinus').onclick = ()=>{
     settings.fontSize = Math.max(1.2, +(settings.fontSize-0.2).toFixed(2)); applyFontSize(); saveSettings();

@@ -56,8 +56,9 @@ Abhängigkeiten, kein Build-Schritt.
 ## Deployment
 
 Coolify, Build strategy *Static*, `nginx:alpine`, Publish directory `/`.
-Kein Build-Schritt — Coolify liefert `index.html` direkt aus dem Repo aus.
-Auto-Deploy bei Push auf `main`.
+Kein Build-Schritt — Coolify liefert die Dateien direkt aus dem Repo aus.
+Auto-Deploy ist nicht eingerichtet, nach jedem Merge auf main manuell
+Redeploy in Coolify.
 
 ## Zugriffsschutz
 
